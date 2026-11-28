@@ -44,6 +44,29 @@ def _load_or_create_salt() -> bytes:
         return os.urandom(32)
 
 
+def _get_salt() -> bytes:
+    """Ambil salt enkripsi PII secara deterministik.
+
+    Prioritas:
+    1. Environment variable PII_ENCRYPTION_SALT (string/hex/base64, min 16 byte/karakter).
+    2. Khusus non-production: fallback file lokal `.pii_salt`.
+    3. Di production tanpa PII_ENCRYPTION_SALT: fail-fast (RuntimeError).
+    """
+    env_salt = (settings.PII_ENCRYPTION_SALT or "").strip()
+    if env_salt:
+        salt_bytes = env_salt.encode("utf-8")
+        if len(salt_bytes) < 16:
+            raise ValueError("PII_ENCRYPTION_SALT harus minimal 16 byte/karakter.")
+        return salt_bytes
+
+    if settings.ENVIRONMENT.lower() == "production":
+        raise RuntimeError(
+            "FATAL KEAMANAN: PII_ENCRYPTION_SALT wajib diset di environment production."
+        )
+
+    return _load_or_create_salt()
+
+
 # ============================================================
 # Encryption Service for PII Fields
 # ============================================================
@@ -60,8 +83,8 @@ class FieldEncryption:
         if self._initialized:
             return
 
-        # Derive 32-byte key from PII_ENCRYPTION_KEY using PBKDF2 + random per-install salt.
-        salt = _load_or_create_salt()
+        # Derive 32-byte key from PII_ENCRYPTION_KEY using PBKDF2 + deterministic salt.
+        salt = _get_salt()
         kdf = PBKDF2HMAC(
             algorithm=hashes.SHA256(),
             length=32,

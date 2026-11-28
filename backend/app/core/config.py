@@ -63,56 +63,66 @@ def _load_or_create_pii_key() -> str:
     return _load_or_create_key_file(_PII_KEY_FILE, "pii_")
 
 
+def _normalize_database_url(url: str) -> str:
+    """Normalisasi prefix postgres:// (umum di PaaS) menjadi postgresql:// untuk SQLAlchemy 2.0."""
+    cleaned = (url or "").strip()
+    if cleaned.startswith("postgres://"):
+        return "postgresql://" + cleaned[len("postgres://"):]
+    return cleaned
+
+
 class Settings:
     """Konfigurasi terpusat aplikasi backend GovConnect."""
 
-    APP_NAME: str = os.getenv("APP_NAME", "GovConnect API Engine")
-    APP_VERSION: str = os.getenv("APP_VERSION", "2.0.0")
-    API_V1_PREFIX: str = os.getenv("API_V1_PREFIX", "/api/v1")
-    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
-    # B-H2: Auto-migration switch (default true for dev/test, can be disabled in prod)
-    AUTO_MIGRATE: bool = os.getenv("AUTO_MIGRATE", "true").lower() in ("true", "1", "yes")
+    def __init__(self) -> None:
+        self.APP_NAME: str = os.getenv("APP_NAME", "GovConnect API Engine")
+        self.APP_VERSION: str = os.getenv("APP_VERSION", "2.0.0")
+        self.API_V1_PREFIX: str = os.getenv("API_V1_PREFIX", "/api/v1")
+        self.ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
+        # B-H2: Auto-migration switch (default true for dev/test, can be disabled in prod)
+        self.AUTO_MIGRATE: bool = os.getenv("AUTO_MIGRATE", "true").lower() in ("true", "1", "yes")
 
-    # Basis Data (default non-kredensial: SQLite lokal; MySQL wajib via env)
-    DATABASE_URL: str = os.getenv(
-        "DATABASE_URL",
-        "sqlite:///./govconnect.db"
-    )
-    SQL_ECHO: bool = os.getenv("SQL_ECHO", "false").lower() in ("true", "1", "yes")
+        # Basis Data (default non-kredensial: SQLite lokal; PostgreSQL/MySQL wajib via env)
+        self.DATABASE_URL: str = _normalize_database_url(
+            os.getenv("DATABASE_URL", "sqlite:///./govconnect.db")
+        )
+        self.SQL_ECHO: bool = os.getenv("SQL_ECHO", "false").lower() in ("true", "1", "yes")
 
-    # Keamanan & JWT
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "") or _load_or_create_secret_key()
-    ALGORITHM: str = os.getenv("ALGORITHM", "HS256")
-    # Umur access token diperpendek (default 12 jam, dari sebelumnya 7 hari) untuk
-    # memperkecil jendela penyalahgunaan bila token dicuri (Gelombang C).
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 12)))
+        # Keamanan & JWT
+        self.SECRET_KEY: str = os.getenv("SECRET_KEY", "") or _load_or_create_secret_key()
+        self.ALGORITHM: str = os.getenv("ALGORITHM", "HS256")
+        # Umur access token diperpendek (default 12 jam, dari sebelumnya 7 hari) untuk
+        # memperkecil jendela penyalahgunaan bila token dicuri (Gelombang C).
+        self.ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 12)))
 
-    # Keamanan Cookie Sesi (HttpOnly + Secure + SameSite)
-    COOKIE_NAME: str = os.getenv("COOKIE_NAME", "govconnect_access_token")
-    COOKIE_SECURE: bool = os.getenv("COOKIE_SECURE", "false").lower() in ("true", "1", "yes")
-    COOKIE_SAMESITE: str = os.getenv("COOKIE_SAMESITE", "lax").lower()
-    COOKIE_DOMAIN: Optional[str] = os.getenv("COOKIE_DOMAIN", None)
+        # Keamanan Cookie Sesi (HttpOnly + Secure + SameSite)
+        self.COOKIE_NAME: str = os.getenv("COOKIE_NAME", "govconnect_access_token")
+        self.COOKIE_SECURE: bool = os.getenv("COOKIE_SECURE", "false").lower() in ("true", "1", "yes")
+        self.COOKIE_SAMESITE: str = os.getenv("COOKIE_SAMESITE", "lax").lower()
+        self.COOKIE_DOMAIN: Optional[str] = os.getenv("COOKIE_DOMAIN", None)
 
-    # Enkripsi PII (field-level) — KUNCI TERPISAH dari SECRET_KEY JWT.
-    # Bila tidak diset, dibuat otomatis (acak) dan disimpan ke file lokal non-repo.
-    PII_ENCRYPTION_KEY: str = os.getenv("PII_ENCRYPTION_KEY", "") or _load_or_create_pii_key()
+        # Enkripsi PII (field-level) — KUNCI & SALT TERPISAH dari SECRET_KEY JWT.
+        # Bila tidak diset di non-production, dibuat otomatis (acak) dan disimpan ke file lokal non-repo.
+        self.PII_ENCRYPTION_KEY: str = os.getenv("PII_ENCRYPTION_KEY", "") or _load_or_create_pii_key()
+        raw_salt = (os.getenv("PII_ENCRYPTION_SALT") or "").strip()
+        self.PII_ENCRYPTION_SALT: Optional[str] = raw_salt or None
 
-    # Keamanan CORS
-    ALLOWED_ORIGIN: str = os.getenv("ALLOWED_ORIGIN", "chrome-extension://<EXTENSION_ID>")
-    CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "")
-    CORS_ORIGIN_REGEX: str = os.getenv("CORS_ORIGIN_REGEX", r"^chrome-extension://[a-zA-Z0-9]+$")
+        # Keamanan CORS
+        self.ALLOWED_ORIGIN: str = os.getenv("ALLOWED_ORIGIN", "chrome-extension://<EXTENSION_ID>")
+        self.CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "")
+        self.CORS_ORIGIN_REGEX: str = os.getenv("CORS_ORIGIN_REGEX", r"^chrome-extension://[a-zA-Z0-9]+$")
 
-    # Provisioning admin (auditable) — daftar email dipisah koma yang di-promote
-    # menjadi admin saat startup. Kosong = tidak ada promosi otomatis.
-    ADMIN_EMAILS: str = os.getenv("ADMIN_EMAILS", "")
+        # Provisioning admin (auditable) — daftar email dipisah koma yang di-promote
+        # menjadi admin saat startup. Kosong = tidak ada promosi otomatis.
+        self.ADMIN_EMAILS: str = os.getenv("ADMIN_EMAILS", "")
 
-    # Rate Limiting
-    RATE_LIMIT_LOGIN_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_LOGIN_PER_MINUTE", "15"))
-    RATE_LIMIT_GENERAL_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_GENERAL_PER_MINUTE", "120"))
+        # Rate Limiting
+        self.RATE_LIMIT_LOGIN_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_LOGIN_PER_MINUTE", "15"))
+        self.RATE_LIMIT_GENERAL_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_GENERAL_PER_MINUTE", "120"))
 
-    # Proxy tepercaya (T3). X-Forwarded-For hanya dipercaya bila koneksi LANGSUNG
-    # berasal dari proxy ini. Kosong = jangan percaya header XFF sama sekali.
-    TRUSTED_PROXIES: str = os.getenv("TRUSTED_PROXIES", "")
+        # Proxy tepercaya (T3). X-Forwarded-For hanya dipercaya bila koneksi LANGSUNG
+        # berasal dari proxy ini. Kosong = jangan percaya header XFF sama sekali.
+        self.TRUSTED_PROXIES: str = os.getenv("TRUSTED_PROXIES", "")
 
     @property
     def trusted_proxies_list(self) -> List[str]:
@@ -140,7 +150,7 @@ class Settings:
         return self.DATABASE_URL.startswith("sqlite")
 
     def validate_security(self) -> None:
-        """Validasi keamanan konfigurasi kunci JWT, KUNCI PII, dan environment.
+        """Validasi keamanan konfigurasi kunci JWT, KUNCI PII, SALT PII, dan environment.
 
         Dijalankan di SEMUA environment (bukan hanya production) untuk mencegah
         kunci default yang di-commit ke repo dipakai di mana pun.
@@ -164,14 +174,24 @@ class Settings:
                 "PII_ENCRYPTION_KEY harus BERBEDA dari SECRET_KEY (jangan satukan kunci JWT & kunci PII)."
             )
 
+        salt_val = (self.PII_ENCRYPTION_SALT or "").strip()
+        if self.ENVIRONMENT.lower() == "production":
+            if not salt_val:
+                problems.append(
+                    "PII_ENCRYPTION_SALT wajib diset di environment production "
+                    "(container/disk ephemeral tidak boleh memakai salt acak). "
+                    "Generate: python -c \"import secrets; print(secrets.token_hex(16))\""
+                )
+            elif len(salt_val) < 16:
+                problems.append("PII_ENCRYPTION_SALT harus minimal 16 karakter.")
+        elif salt_val and len(salt_val) < 16:
+            problems.append("PII_ENCRYPTION_SALT harus minimal 16 karakter.")
+
         if problems:
             message = (
                 "FATAL KEAMANAN: konfigurasi kunci tidak aman:\n  - "
                 + "\n  - ".join(problems)
             )
-            if self.ENVIRONMENT.lower() == "production":
-                raise RuntimeError(message)
-            # Non-production: fail-fast juga, karena kunci bocor tetap berbahaya.
             raise RuntimeError(message)
 
 

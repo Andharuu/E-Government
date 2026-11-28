@@ -10,16 +10,17 @@ backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
+import app.models.entities  # noqa: F401 - pastikan seluruh tabel model teregistrasi sebelum create_all
 from app.database import engine, Base, run_schema_migrations, _bootstrap_admins
 from app.core.config import settings
 
 def main():
     print(f"[*] Menjalankan migrasi basis data untuk environment: {settings.ENVIRONMENT}")
-    print(f"[*] Target DB: {settings.DATABASE_URL.split('@')[-1]}")
+    print(f"[*] Target DB: {settings.DATABASE_URL.split('@')[-1]} (dialect: {engine.dialect.name})")
     try:
         print("[1/3] Membuat tabel yang belum ada...")
         Base.metadata.create_all(bind=engine)
-        print("[2/3] Menjalankan pembaruan skema & kolom...")
+        print("[2/3] Menjalankan pembaruan skema & kolom idempoten...")
         run_schema_migrations()
         print("[3/3] Memeriksa akun bootstrap admin...")
         _bootstrap_admins()

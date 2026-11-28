@@ -6,6 +6,11 @@ from app.core.config import settings
 
 logger = logging.getLogger("govconnect.database")
 
+# Normalisasi prefix postgres:// -> postgresql:// untuk kompatibilitas PaaS (Neon/Render/Heroku)
+database_url = settings.DATABASE_URL
+if database_url.startswith("postgres://"):
+    database_url = "postgresql://" + database_url[len("postgres://"):]
+
 # Konfigurasi engine sesuai driver basis data
 connect_args = {}
 engine_kwargs = {
@@ -13,17 +18,17 @@ engine_kwargs = {
     "pool_pre_ping": True,
 }
 
-if settings.is_sqlite:
+if database_url.startswith("sqlite"):
     connect_args["check_same_thread"] = False
     engine_kwargs.pop("pool_pre_ping", None)
 else:
-    # Optimasi pool koneksi MySQL
-    engine_kwargs["pool_recycle"] = 3600
+    # Optimasi pool koneksi PostgreSQL / MySQL (termasuk serverless DB seperti Neon)
+    engine_kwargs["pool_recycle"] = 300
     engine_kwargs["pool_size"] = 10
     engine_kwargs["max_overflow"] = 20
 
 engine = create_engine(
-    settings.DATABASE_URL,
+    database_url,
     connect_args=connect_args,
     **engine_kwargs
 )
@@ -110,7 +115,7 @@ def _ensure_profile_columns():
     if "profiles" not in inspector.get_table_names():
         return
     existing = {col["name"] for col in inspector.get_columns("profiles")}
-    longtext_sql = "TEXT" if settings.is_sqlite else "LONGTEXT"
+    longtext_sql = "LONGTEXT" if engine.dialect.name == "mysql" else "TEXT"
     DDL = {
         "age": "ALTER TABLE profiles ADD COLUMN age TEXT",
         "home_phone": "ALTER TABLE profiles ADD COLUMN home_phone TEXT",
@@ -131,8 +136,8 @@ def _ensure_profile_columns():
 
 
 def _ensure_profile_encryption_columns():
-    """Auto-migration untuk MySQL: memastikan kolom profil yang dienkripsi PII bertipe TEXT."""
-    if settings.is_sqlite:
+    """Auto-migration khusus MySQL: memastikan kolom profil yang dienkripsi PII bertipe TEXT."""
+    if engine.dialect.name != "mysql":
         return
     from sqlalchemy import text, inspect
 
@@ -222,8 +227,9 @@ def _ensure_user_lifetime_columns():
 
     # Backfill awal: Jika ada selisih, sinkronkan dengan data aktivitas & notifikasi yang sudah tercatat
     try:
+        dialect = engine.dialect.name
         with engine.begin() as conn:
-            if settings.is_sqlite:
+            if dialect == "sqlite":
                 conn.execute(text("""
                     UPDATE users
                     SET total_autofill_lifetime = MAX(
@@ -232,6 +238,19 @@ def _ensure_user_lifetime_columns():
                         COALESCE((SELECT COUNT(*) FROM notifications WHERE notifications.user_id = users.id AND notifications.source = 'autofill'), 0)
                     ),
                     total_fields_lifetime = MAX(
+                        COALESCE(total_fields_lifetime, 0),
+                        COALESCE((SELECT SUM(fields_filled) FROM activities WHERE activities.user_id = users.id), 0)
+                    );
+                """))
+            elif dialect == "postgresql":
+                conn.execute(text("""
+                    UPDATE users
+                    SET total_autofill_lifetime = GREATEST(
+                        COALESCE(total_autofill_lifetime, 0),
+                        COALESCE((SELECT COUNT(*) FROM activities WHERE activities.user_id = users.id), 0),
+                        COALESCE((SELECT COUNT(*) FROM notifications WHERE notifications.user_id = users.id AND notifications.source = 'autofill'), 0)
+                    ),
+                    total_fields_lifetime = GREATEST(
                         COALESCE(total_fields_lifetime, 0),
                         COALESCE((SELECT SUM(fields_filled) FROM activities WHERE activities.user_id = users.id), 0)
                     );
@@ -277,6 +296,7 @@ def run_schema_migrations():
 def init_db():
     """Inisialisasi tabel basis data jika belum tersedia."""
     try:
+        import app.models.entities  # noqa: F401 - pastikan seluruh model teregistrasi
         Base.metadata.create_all(bind=engine)
         # B-H2: Cegah auto-migration runtime tanpa lock di environment production
         if settings.AUTO_MIGRATE and settings.ENVIRONMENT.lower() != "production":
@@ -288,5 +308,5 @@ def init_db():
     except Exception as exc:
         logger.warning(
             f"Koneksi basis data ({settings.DATABASE_URL.split('@')[-1]}) gagal saat inisialisasi: {exc}. "
-            "Pastikan container MySQL aktif atau gunakan DATABASE_URL sqlite untuk development offline."
+            "Pastikan database aktif atau gunakan DATABASE_URL sqlite untuk development offline."
         )
