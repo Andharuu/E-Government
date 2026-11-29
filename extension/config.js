@@ -1,14 +1,11 @@
 // Konfigurasi Terpusat Ekstensi GovConnect
 // Menggunakan IIFE agar tidak mencemari atau bertabrakan dengan lingkup leksikal skrip lain
 (function(global) {
-  const DEFAULT_API_BASE = "http://127.0.0.1:8000/api/v1";
-  const DEFAULT_DASHBOARD_URL = "http://localhost:5173/dashboard";
+  const DEFAULT_API_BASE = "https://govconnect-nu.vercel.app/api/v1";
+  const DEFAULT_DASHBOARD_URL = "https://govconnect-nu.vercel.app";
 
   const WEB_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:4173",
-    "http://127.0.0.1:4173",
+    "https://govconnect-nu.vercel.app",
   ];
 
   const GovConnectConfig = {
@@ -41,6 +38,31 @@
 
     async findAuthCookie() {
       if (typeof chrome === "undefined" || !chrome.cookies) return null;
+
+      // Prioritaskan origin produksi https://govconnect-nu.vercel.app beserta WEB_ORIGINS/API_BASE
+      const candidates = [
+        "https://govconnect-nu.vercel.app",
+        ...this.WEB_ORIGINS,
+      ];
+      if (this.DASHBOARD_URL) {
+        try {
+          candidates.push(new URL(this.DASHBOARD_URL).origin);
+        } catch (_) {}
+      }
+      if (this.API_BASE) {
+        try {
+          candidates.push(new URL(this.API_BASE).origin);
+        } catch (_) {}
+      }
+
+      const uniqueOrigins = Array.from(new Set(candidates.filter(Boolean)));
+      for (const origin of uniqueOrigins) {
+        try {
+          const c = await chrome.cookies.get({ url: origin, name: "govconnect_access_token" });
+          if (c?.value) return c.value;
+        } catch (_) {}
+      }
+
       try {
         const cookies = await chrome.cookies.getAll({ name: "govconnect_access_token" });
         if (cookies && cookies.length > 0) {
@@ -52,23 +74,6 @@
         }
       } catch (_) {}
 
-      const candidates = [
-        ...this.WEB_ORIGINS,
-        "http://localhost:8000",
-        "http://127.0.0.1:8000"
-      ];
-      if (this.API_BASE) {
-        try {
-          candidates.push(new URL(this.API_BASE).origin);
-        } catch (_) {}
-      }
-
-      for (const origin of candidates) {
-        try {
-          const c = await chrome.cookies.get({ url: origin, name: "govconnect_access_token" });
-          if (c?.value) return c.value;
-        } catch (_) {}
-      }
       return null;
     }
   };

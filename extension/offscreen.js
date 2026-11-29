@@ -361,7 +361,6 @@ function cosineSimilarity(a, b) {
 // Pemrosesan Semantic Fallback dengan model ONNX / Transformers.js
 // ============================================================
 async function processSemanticFallback(labelText, targetElementId) {
-  console.log(`Offscreen: Menerima request semantic fallback untuk label: "${labelText}"`);
   try {
     const extractor = await getExtractor();
 
@@ -387,7 +386,6 @@ async function processSemanticFallback(labelText, targetElementId) {
     }
 
     const SEMANTIC_THRESHOLD = 0.50;
-    console.log(`GovConnect Offscreen: Best match → "${bestMatchKey}" (score: ${bestMatchScore.toFixed(4)}, custom: ${isCustomMatch}) untuk label: "${labelText}"`);
 
     if (bestMatchScore >= SEMANTIC_THRESHOLD) {
       // 4. Kirim SEMANTIC_RESULT ke background.js agar diteruskan ke content script
@@ -402,7 +400,6 @@ async function processSemanticFallback(labelText, targetElementId) {
       return bestMatchKey;
     }
 
-    console.log(`GovConnect Offscreen: Skor di bawah threshold (${SEMANTIC_THRESHOLD}), tidak ada profil yang cocok untuk label: "${labelText}"`);
     return null;
 
   } catch (err) {

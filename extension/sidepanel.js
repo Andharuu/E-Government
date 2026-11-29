@@ -1,18 +1,18 @@
 // Side Panel Script — GovConnect
 // Asisten Autofill Cerdas dengan Transisi Fluid Scanning & Sinkronisasi Real-Time
 
-var API_BASE = (typeof GovConnectConfig !== "undefined" && GovConnectConfig.API_BASE) || "http://127.0.0.1:8000/api/v1";
-var DASHBOARD_URL = (typeof GovConnectConfig !== "undefined" && GovConnectConfig.DASHBOARD_URL) || "http://localhost:5173/dashboard";
+var API_BASE = (typeof GovConnectConfig !== "undefined" && GovConnectConfig.API_BASE) || "https://govconnect-nu.vercel.app/api/v1";
+var DASHBOARD_URL = (typeof GovConnectConfig !== "undefined" && GovConnectConfig.DASHBOARD_URL) || "https://govconnect-nu.vercel.app";
 
 // Verifikasi origin dashboard SECARA PERSIS (bukan substring).
 var GOVCONNECT_WEB_ORIGINS = (typeof GovConnectConfig !== "undefined" && GovConnectConfig.WEB_ORIGINS) || [
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  "http://localhost:4173",
-  "http://127.0.0.1:4173",
+  "https://govconnect-nu.vercel.app",
 ];
 function isGovConnectDashboardUrl(url) {
   if (!url) return false;
+  if (typeof GovConnectConfig !== "undefined" && typeof GovConnectConfig.isDashboardUrl === "function") {
+    return GovConnectConfig.isDashboardUrl(url);
+  }
   try {
     return GOVCONNECT_WEB_ORIGINS.includes(new URL(url).origin);
   } catch {
@@ -363,6 +363,11 @@ function processCustomFields(profile) {
 // Inisialisasi
 // ============================================================
 document.addEventListener("DOMContentLoaded", async () => {
+  if (typeof GovConnectConfig !== "undefined" && typeof GovConnectConfig.init === "function") {
+    await GovConnectConfig.init();
+    API_BASE = GovConnectConfig.API_BASE || API_BASE;
+    DASHBOARD_URL = GovConnectConfig.DASHBOARD_URL || DASHBOARD_URL;
+  }
   setupUIEvents();
 
   let token = await getToken();
@@ -1521,7 +1526,7 @@ function escapeHtml(str) {
 // ============================================================
 async function tryAutoSyncFromOpenTabs() {
   try {
-    // 1. Coba sinkronisasi langsung dari Cookie HttpOnly (mendukung localhost:5173, 127.0.0.1:8000, dsb.)
+    // 1. Coba sinkronisasi langsung dari Cookie HttpOnly (https://govconnect-nu.vercel.app)
     let cookieToken = null;
     if (typeof GovConnectConfig !== "undefined" && typeof GovConnectConfig.findAuthCookie === "function") {
       cookieToken = await GovConnectConfig.findAuthCookie();

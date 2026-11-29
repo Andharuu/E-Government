@@ -31,13 +31,11 @@
 function isGovConnectDashboardPage() {
   try {
     const host = (window.location.hostname || "").toLowerCase();
-    const port = window.location.port || "";
     const path = (window.location.pathname || "").toLowerCase();
     const title = (document.title || "").toLowerCase();
 
-    // 1. Host local dev port atau environment GovConnect (5173, 4173)
-    if ((host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0") && 
-        (port === "5173" || port === "4173")) {
+    // 1. Origin produksi dashboard GovConnect
+    if (host === "govconnect-nu.vercel.app") {
       return true;
     }
 
@@ -725,6 +723,8 @@ let activeMarkers = []; // Array of { el, badge, profileKey }
 let cachedLastProfile = null;
 let cachedActiveKeys = null;
 const pendingSemanticRequests = new Set();
+const semanticMatches = new WeakMap();
+let lastDetectedFields = [];
 
 function parseBirthDate(dateStr) {
   if (!dateStr) return { month: "", day: "", year: "" };
@@ -1794,7 +1794,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     if (request.action === "SEMANTIC_RESULT") {
       const { targetElementId, profileKey, score } = request;
-      console.log("GovConnect Content Script: Menerima SEMANTIC_RESULT", { targetElementId, profileKey, score });
 
       let targetEl = null;
       if (targetElementId) {
@@ -1808,6 +1807,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (!targetEl) {
           targetEl = document.querySelector(`[data-govconnect-id="${targetElementId}"]`);
         }
+        if (!targetEl) {
+          const allDeep = getAllFormFields();
+          targetEl = allDeep.find(el =>
+            el.id === targetElementId ||
+            el.name === targetElementId ||
+            el.dataset?.govconnectId === targetElementId
+          ) || null;
+        }
       }
 
       // HAPUS elemen dari pendingSemanticRequests (sangat penting!)
@@ -1818,9 +1825,46 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         pendingSemanticRequests.delete(targetEl);
       }
 
-      // Jika score dari offscreen >= 0.50, jalankan fungsi pengisian form visual
-      if (score >= 0.50 && targetEl && profileKey) {
-        fillSemanticElement(targetEl, profileKey);
+      // PRIVASI CWS: Saat score >= 0.50, JANGAN mengisi input halaman secara otomatis!
+      // Hanya simpan pemetaan deteksi, perbarui marker, dan beri tahu sidepanel.
+      // Pengisian nilai PII ke DOM hanya berjalan ketika pengguna menekan tombol Isi Formulir (EXECUTE_AUTOFILL).
+      const targetType = (targetEl?.type || targetEl?.getAttribute?.("type") || "").toLowerCase();
+      if (score >= 0.50 && targetEl && profileKey && targetType !== "password") {
+        semanticMatches.set(targetEl, profileKey);
+
+        const hostEl = targetEl.closest?.("p-dropdown, mat-select") || targetEl;
+        const matchedEntry = lastDetectedFields.find(f =>
+          (targetEl.id && f.id === targetEl.id) ||
+          (targetEl.name && f.name === targetEl.name) ||
+          (hostEl.id && f.id === hostEl.id)
+        );
+        if (matchedEntry) {
+          matchedEntry.profileKey = profileKey;
+          matchedEntry.status = "matched";
+        }
+
+        if (Array.isArray(cachedActiveKeys) && !cachedActiveKeys.includes(profileKey)) {
+          cachedActiveKeys.push(profileKey);
+        }
+
+        (async () => {
+          if (!cachedLastProfile) {
+            try {
+              const resp = await chrome.runtime.sendMessage({ action: "GET_CACHED_PROFILE" });
+              if (resp?.profile) {
+                cachedLastProfile = resp.profile;
+                registerCustomProfileFields(resp.profile);
+              }
+            } catch (e) {}
+          }
+          await renderFieldMarkers(null, cachedLastProfile).catch(() => {});
+          chrome.runtime.sendMessage({
+            action: "FORM_UPDATED",
+            semanticMatched: true,
+            targetElementId,
+            profileKey
+          }).catch(() => {});
+        })();
       }
 
       sendResponse({ success: true });
@@ -1889,7 +1933,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       return false;
     }
 
-    if (request.action === "EXECUTE_AUTOFILL" || request.action === "EXECUTE_ONE_CLICK_AUTOFILL") {
+    if (request.action === "EXECUTE_AUTOFILL") {
       isFillingProcess = true;
       (async () => {
         try {
@@ -1901,11 +1945,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             markFieldsAsFilled(filledKeys, request.profile);
           } catch (markErr) {
             console.warn("markFieldsAsFilled error:", markErr);
-          }
-
-          // Jika dijalankan via mode 1-klik, tampilkan floating toast notifikasi yang menawan di halaman
-          if (request.action === "EXECUTE_ONE_CLICK_AUTOFILL") {
-            
           }
 
           sendResponse(result);
@@ -1928,131 +1967,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
   return false;
 });
-
-// ============================================================
-// Pengisian Form Visual dari Hasil Evaluasi Semantik AI
-// ============================================================
-async function fillSemanticElement(el, profileKey) {
-  if (!el || !profileKey) return;
-
-  let profile = cachedLastProfile;
-  if (!profile) {
-    try {
-      const resp = await chrome.runtime.sendMessage({ action: "GET_CACHED_PROFILE" });
-      profile = resp?.profile || null;
-      if (profile) {
-        cachedLastProfile = profile;
-        registerCustomProfileFields(profile);
-      }
-    } catch (e) {}
-  }
-
-  // Tanpa profil (belum login / tidak tersinkron) → jangan mengisi apa pun.
-  // T6/T10: tidak ada lagi fallback PII dummy hardcoded.
-  if (!profile) return;
-
-  if (el.tagName.toLowerCase() === "input" && (el.type || "").toLowerCase() === "file") {
-    const ok = await fillFileInputElement(el, profile, profileKey);
-    if (ok) {
-      const markerEl = getMarkerTargetElement(el) || el;
-      markerEl.classList.remove("govconnect-field-ready", "govconnect-field-focus");
-      markerEl.classList.add("govconnect-field-filled");
-      markerEl.style.borderColor = "#16a34a";
-    }
-    return;
-  }
-
-  let value = profile[profileKey];
-  if (!value && profileKey === "mother_name") {
-    value = profile.mother_name || profile.nama_ibu;
-  }
-  if (!value) return;
-
-  console.log(`GovConnect: Mengisi field semantik [${profileKey}] dengan nilai: "${value}"`);
-
-  // Jika elemen adalah PrimeNG dropdown (CoreTax DJP)
-  if (isPrimeNGDropdown(el)) {
-    await fillPrimeNGDropdown(el, value, profileKey);
-    el.classList.remove("govconnect-field-ready", "govconnect-field-focus");
-    el.classList.add("govconnect-field-filled");
-    el.style.borderColor = "#16a34a";
-    return;
-  }
-
-  // Jika custom React Select
-  if (isReactSelect(el)) {
-    await fillReactSelect(el, value, profileKey);
-    el.classList.remove("govconnect-field-ready", "govconnect-field-focus");
-    el.classList.add("govconnect-field-filled");
-    el.style.borderColor = "#16a34a";
-    return;
-  }
-
-  // Jika dropdown native select
-  if (el.tagName.toLowerCase() === "select") {
-    let selectVal = value;
-    const subType = detectDateSelectType(el);
-    if (subType && profile.birth_date) {
-      const bParts = parseBirthDate(profile.birth_date);
-      if (subType === "birth_month") selectVal = bParts.month;
-      else if (subType === "birth_day") selectVal = bParts.day;
-      else if (subType === "birth_year") selectVal = bParts.year;
-    }
-    const matchedOpt = bestMatchOption(Array.from(el.options), selectVal, subType || profileKey);
-    if (matchedOpt) {
-      el.value = matchedOpt.value;
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-    el.classList.remove("govconnect-field-ready", "govconnect-field-focus");
-    el.classList.add("govconnect-field-filled");
-    el.style.borderColor = "#16a34a";
-    return;
-  }
-
-  // Jika radio / checkbox
-  if (el.tagName.toLowerCase() === "input" && (el.type === "radio" || el.type === "checkbox")) {
-    el.checked = true;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-    try { el.click(); } catch (e) {}
-    el.classList.remove("govconnect-field-ready", "govconnect-field-focus");
-    el.classList.add("govconnect-field-filled");
-    return;
-  }
-
-  // Input standar (text, date, email, tel, number, textarea)
-  let finalVal = value;
-  if (el.tagName.toLowerCase() === "input" && (el.type || "").toLowerCase() === "date") {
-    const bParts = parseBirthDate(value);
-    if (bParts.year && bParts.month && bParts.day) {
-      finalVal = `${bParts.year}-${bParts.month}-${bParts.day}`;
-    }
-  }
-
-  try {
-    const proto = Object.getPrototypeOf(el);
-    const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
-    if (descriptor && descriptor.set) {
-      descriptor.set.call(el, finalVal);
-    } else {
-      el.value = finalVal;
-    }
-  } catch (e) {
-    el.value = finalVal;
-  }
-
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-  el.dispatchEvent(new Event("blur", { bubbles: true }));
-
-  // Visual styling indikasi pengisian berhasil
-  el.classList.remove("govconnect-field-ready", "govconnect-field-focus");
-  el.classList.add("govconnect-field-filled");
-  el.style.borderColor = "#16a34a";
-  el.style.backgroundColor = "#f0fdf4";
-  el.style.transition = "all 0.3s ease";
-}
 
 // ============================================================
 // Deteksi semua field pada form (Termasuk Status Visibilitas & Custom Dropdown)
@@ -2103,6 +2017,7 @@ async function detectFields() {
     }
   }
 
+  lastDetectedFields = detected;
   const visibleMatched = detected.filter(d => d.profileKey && d.isVisible);
   const hiddenMatched = detected.filter(d => d.profileKey && !d.isVisible);
 
@@ -2125,7 +2040,7 @@ function showHttpsWarningToast() {
   try {
     const isHttp = window.location.protocol === "http:";
     const host = window.location.hostname || "";
-    const isLocal = host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || host.endsWith(".local");
+    const isLocal = host.endsWith(".local");
     if (!isHttp || isLocal) return;
 
     if (document.getElementById("govconnect-https-warning-toast")) return;
@@ -2819,7 +2734,7 @@ async function fillPrimeNGDropdown(dropdownEl, value, profileKey) {
   const matchedWrapper = bestMatchOption(optionWrappers, value, profileKey);
 
   if (!matchedWrapper || !matchedWrapper.rawElement) {
-    console.warn("GovConnect: Tidak ada opsi PrimeNG yang cocok untuk:", value, "pada field:", profileKey);
+    console.warn("GovConnect: Tidak ada opsi PrimeNG yang cocok pada field:", profileKey);
     closePrimeNGPanel(panel);
     return false;
   }
@@ -3335,6 +3250,11 @@ async function matchProfileKey(el) {
     return bestCandidate;
   }
 
+  // Periksa apakah elemen ini sebelumnya sudah dipetakan lewat hasil semantic fallback
+  if (semanticMatches.has(el)) {
+    return semanticMatches.get(el);
+  }
+
   // Fallback Semantic lewat Offscreen: Non-blocking di Background
   // Memastikan deteksi seluruh halaman selesai sub-milidetik (<5ms)
   const fallbackLabel = inputTokens.join(" ");
@@ -3644,8 +3564,6 @@ document.addEventListener("change", (e) => {
   }
 }, true);
 
-// Mode 1-Klik dihapus
-
 // ============================================================
 // Bridge Sinkronisasi Ekstensi <-> Web Dashboard GovConnect
 // ============================================================
@@ -3653,22 +3571,18 @@ document.addEventListener("change", (e) => {
   // HANYA aktif di origin dashboard GovConnect yang diizinkan.
   // Bridge ini TIDAK boleh berjalan di situs pihak ketiga (mencegah kebocoran token).
   const ALLOWED_WEB_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:4173",
-    "http://127.0.0.1:4173",
+    "https://govconnect-nu.vercel.app",
   ];
   const webOrigin = window.location.origin;
   const isGovConnectApp = ALLOWED_WEB_ORIGINS.includes(webOrigin);
 
   if (isGovConnectApp) {
-    chrome.storage.local.get(["govconnect_token", "govconnect_email", "govconnect_one_click_mode"], (result) => {
+    chrome.storage.local.get(["govconnect_token", "govconnect_email"], (result) => {
       window.postMessage({
         type: "GOVCONNECT_EXTENSION_READY",
         isInstalled: true,
         token: result.govconnect_token || null,
         email: result.govconnect_email || null,
-        oneClickMode: result.govconnect_one_click_mode !== false
       }, webOrigin); // targetOrigin spesifik, bukan "*"
     });
 
@@ -3703,37 +3617,15 @@ document.addEventListener("change", (e) => {
         }
       }
 
-      if (event.data.type === "GOVCONNECT_SET_ONE_CLICK_MODE") {
-        const enabled = !!event.data.enabled;
-        chrome.storage.local.set({ govconnect_one_click_mode: enabled }, () => {
-          chrome.runtime.sendMessage({ action: "SET_ONE_CLICK_MODE", enabled }).catch(() => {});
-          window.postMessage({
-            type: "GOVCONNECT_ONE_CLICK_MODE_UPDATED",
-            oneClickMode: enabled
-          }, webOrigin);
-        });
-      }
-
       if (event.data.type === "GOVCONNECT_PING_EXTENSION") {
-        chrome.storage.local.get(["govconnect_token", "govconnect_email", "govconnect_one_click_mode"], (result) => {
+        chrome.storage.local.get(["govconnect_token", "govconnect_email"], (result) => {
           window.postMessage({
             type: "GOVCONNECT_EXTENSION_PONG",
             isInstalled: true,
             token: result.govconnect_token || null,
             email: result.govconnect_email || null,
-            oneClickMode: result.govconnect_one_click_mode !== false
           }, webOrigin);
         });
-      }
-    });
-
-    // Dengarkan pesan background jika mode diubah via context menu / sidepanel
-    chrome.runtime.onMessage.addListener((msg) => {
-      if (msg.action === "ONE_CLICK_MODE_CHANGED") {
-        window.postMessage({
-          type: "GOVCONNECT_ONE_CLICK_MODE_UPDATED",
-          oneClickMode: msg.isOneClick
-        }, webOrigin);
       }
     });
 

@@ -1,7 +1,8 @@
-// Background Service Worker â€” GovConnect
+// Background Service Worker — GovConnect
 // Mode Panel Samping Cerdas dengan Deteksi Semantik & Sinkronisasi Profil Otomatis
 
 importScripts('config.js');
+GovConnectConfig.init().catch(() => {});
 
 function isGovConnectDashboardUrl(url) {
   if (typeof GovConnectConfig !== "undefined") {
@@ -55,92 +56,43 @@ chrome.runtime.onInstalled.addListener(() => {
   setupPanelBehavior();
   setupContextMenus();
   updateActionBehavior();
-  checkAndUpdateDictionaries();
   setupOffscreenDocument();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   setupPanelBehavior();
   updateActionBehavior();
-  checkAndUpdateDictionaries();
   setupOffscreenDocument();
 });
 
 // ============================================================
 // Inisialisasi Offscreen Document
 // ============================================================
+let offscreenCreatingPromise = null;
+
 async function setupOffscreenDocument() {
   try {
     if (await chrome.offscreen.hasDocument()) {
       return;
     }
-    await chrome.offscreen.createDocument({
-      url: 'offscreen.html',
-      reasons: ['WORKERS'],
-      justification: 'Menjalankan komputasi semantik untuk pencocokan formulir di background worker'
-    });
+    if (!offscreenCreatingPromise) {
+      offscreenCreatingPromise = chrome.offscreen.createDocument({
+        url: 'offscreen.html',
+        reasons: ['WORKERS'],
+        justification: 'Menjalankan komputasi semantik untuk pencocokan formulir di background worker'
+      }).finally(() => {
+        offscreenCreatingPromise = null;
+      });
+    }
+    await offscreenCreatingPromise;
     console.log("GovConnect: Offscreen document berhasil dibuat.");
   } catch (err) {
     console.warn("GovConnect: Gagal membuat offscreen document:", err);
   }
 }
 
-// ============================================================
-// Data Drift Security - Update Dictionaries dengan Retry Logic (E-M3)
-// ============================================================
-async function checkAndUpdateDictionaries(retries = 3, delayMs = 1500) {
-  for (let attempt = 1; attempt <= retries; attempt++) {
-    try {
-      const res = await fetch("https://api.govconnect.app/dict-manifest.json").catch(() => null);
-      if (!res || !res.ok) {
-        if (attempt < retries) {
-          await new Promise(r => setTimeout(r, delayMs * attempt));
-          continue;
-        }
-        return;
-      }
-
-      const manifest = await res.json().catch(() => null);
-      if (!manifest) return;
-      const remoteVersion = manifest.version;
-      if (!remoteVersion) return;
-
-      // T9: integritas WAJIB â€” tolak update tanpa hash yang benar.
-      if (!manifest.hash) {
-        console.warn("GovConnect: Update kamus tanpa hash â€” DITOLAK (integritas tidak terverifikasi).");
-        return;
-      }
-
-      const storage = await chrome.storage.local.get("govconnect_keyword_version");
-      const localVersion = storage.govconnect_keyword_version;
-
-      if (localVersion !== remoteVersion) {
-        const dataString = JSON.stringify(manifest.data);
-        const encoder = new TextEncoder();
-        const dataBuffer = encoder.encode(dataString);
-        const hashBuffer = await crypto.subtle.digest("SHA-256", dataBuffer);
-        const hashArray = Array.from(new Uint8Array(hashBuffer));
-        const hashHex = hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
-
-        if (hashHex !== manifest.hash) {
-          console.warn("GovConnect: SHA-256 validation failed for dictionary update!");
-          return;
-        }
-
-        await chrome.storage.local.set({
-          govconnect_keyword_version: remoteVersion,
-          govconnect_keywords: manifest.data
-        });
-        console.log(`GovConnect: Dictionary updated to version ${remoteVersion}`);
-      }
-      return; // Berhasil, keluar dari loop
-    } catch (err) {
-      if (attempt < retries) {
-        await new Promise(r => setTimeout(r, delayMs * attempt));
-      }
-    }
-  }
-}
+// Catatan CWS MV3: Remote dictionary update ke domain tidak aktif dihapus untuk
+// kepatuhan kebijakan zero remotely hosted config/code.
 
 // ============================================================
 // Inisialisasi Menu Klik Kanan
@@ -150,13 +102,13 @@ async function setupContextMenus() {
     chrome.contextMenus.removeAll(() => {
       chrome.contextMenus.create({
         id: "govconnect_open_sidepanel",
-        title: "ðŸ“‹ Buka Panel Samping GovConnect",
+        title: "Buka Panel Samping GovConnect",
         contexts: ["action", "page"]
       });
 
       chrome.contextMenus.create({
         id: "govconnect_open_dashboard",
-        title: "ðŸŒ Buka Dashboard Web GovConnect",
+        title: "Buka Dashboard Web GovConnect",
         contexts: ["action", "page"]
       });
     });
@@ -170,7 +122,7 @@ async function setupContextMenus() {
 // ============================================================
 async function updateActionBehavior() {
   chrome.action.setTitle({
-    title: "GovConnect â€” Asisten Pengisian Formulir Otomatis"
+    title: "GovConnect — Asisten Pengisian Formulir Otomatis"
   });
 }
 
@@ -189,10 +141,11 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       }
     }
   } else if (info.menuItemId === "govconnect_open_dashboard") {
-    // Token TIDAK lagi ditempel di URL (#token=) â€” hash bocor ke riwayat/Referer.
+    // Token TIDAK lagi ditempel di URL (#token=) — hash bocor ke riwayat/Referer.
     // Sinkronisasi sesi terjadi otomatis lewat bridge content-script (origin-verified).
-    await chrome.storage.local.get("govconnect_token");
-    chrome.tabs.create({ url: DASHBOARD_URL });
+    await GovConnectConfig.init();
+    const dashboardUrl = GovConnectConfig.DASHBOARD_URL || "https://govconnect-nu.vercel.app";
+    chrome.tabs.create({ url: dashboardUrl });
   }
 });
 
@@ -201,7 +154,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 // ============================================================
 async function tryAutoSyncFromOpenTabs() {
   try {
-    // 1. Coba sinkronisasi langsung dari Cookie HttpOnly (mendukung localhost:5173, 127.0.0.1:8000, dsb.)
+    await GovConnectConfig.init();
+    // 1. Coba sinkronisasi langsung dari Cookie HttpOnly (https://govconnect-nu.vercel.app)
     let cookieToken = null;
     if (typeof GovConnectConfig !== "undefined" && typeof GovConnectConfig.findAuthCookie === "function") {
       cookieToken = await GovConnectConfig.findAuthCookie();
@@ -352,7 +306,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === "SEMANTIC_FALLBACK") {
-    setupOffscreenDocument().catch(() => { });
+    if (message._forwardedToOffscreen) {
+      return false;
+    }
+    (async () => {
+      try {
+        const hasDoc = await chrome.offscreen.hasDocument();
+        const creating = Boolean(offscreenCreatingPromise);
+        if (!hasDoc || creating) {
+          await setupOffscreenDocument();
+          for (let attempt = 0; attempt < 10; attempt++) {
+            const ping = await chrome.runtime.sendMessage({ action: "PING_OFFSCREEN" }).catch(() => null);
+            if (ping?.success) break;
+            await new Promise(r => setTimeout(r, 150));
+          }
+          await chrome.runtime.sendMessage({
+            ...message,
+            _forwardedToOffscreen: true
+          }).catch(() => {});
+        }
+      } catch (err) {
+        console.warn("GovConnect: Gagal menyiapkan/meneruskan offscreen semantic fallback:", err);
+      }
+    })();
     return false;
   }
 
@@ -388,7 +364,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === "PROFILE_UPDATED" || message.action === "SET_CACHED_PROFILE") {
-    // Simpan profil DI MEMORI saja (T6) â€” jangan tulis PII ke disk.
+    // Simpan profil DI MEMORI saja (T6) — jangan tulis PII ke disk.
     if (message.profile) {
       memoryProfile = message.profile;
     }

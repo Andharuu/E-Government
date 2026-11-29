@@ -4,7 +4,7 @@
   "version": "2.0.0",
   "description": "Asisten pengisian formulir layanan publik otomatis berbasis data profil kependudukan.",
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000 https://api.govconnect.app;"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https://govconnect-nu.vercel.app;"
   },
   "permissions": [
     "activeTab",
@@ -16,10 +16,7 @@
     "cookies"
   ],
   "host_permissions": [
-    "http://127.0.0.1:8000/*",
-    "http://localhost:8000/*",
-    "http://127.0.0.1:5173/*",
-    "http://localhost:5173/*"
+    "https://govconnect-nu.vercel.app/*"
   ],
   "background": {
     "service_worker": "background.js"

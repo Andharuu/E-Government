@@ -1,5 +1,5 @@
-var API_BASE = (typeof GovConnectConfig !== "undefined" && GovConnectConfig.API_BASE) || "http://127.0.0.1:8000/api/v1";
-var DASHBOARD_URL = (typeof GovConnectConfig !== "undefined" && GovConnectConfig.DASHBOARD_URL) || "http://localhost:5173/dashboard";
+var API_BASE = (typeof GovConnectConfig !== "undefined" && GovConnectConfig.API_BASE) || "https://govconnect-nu.vercel.app/api/v1";
+var DASHBOARD_URL = (typeof GovConnectConfig !== "undefined" && GovConnectConfig.DASHBOARD_URL) || "https://govconnect-nu.vercel.app";
 let isRegisterMode = false;
 
 // ============================================================
@@ -28,6 +28,11 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
 // Inisialisasi: cek apakah sudah login
 // ============================================================
 document.addEventListener("DOMContentLoaded", async () => {
+  if (typeof GovConnectConfig !== "undefined" && typeof GovConnectConfig.init === "function") {
+    await GovConnectConfig.init();
+    API_BASE = GovConnectConfig.API_BASE || API_BASE;
+    DASHBOARD_URL = GovConnectConfig.DASHBOARD_URL || DASHBOARD_URL;
+  }
   switchScreen("loadingScreen");
   let token = await getToken();
   if (!token) {
@@ -271,18 +276,14 @@ function syncAuthToWebTabs(token, email) {
   });
 }
 
-// Verifikasi origin SECARA PERSIS (bukan substring) untuk mencegah bypass
-// seperti "http://evil.com/?x=localhost:5173".
-const GOVCONNECT_WEB_ORIGINS = [
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  "http://localhost:4173",
-  "http://127.0.0.1:4173",
-];
+// Verifikasi origin SECARA PERSIS (bukan substring) melalui GovConnectConfig.
 function isGovConnectDashboardUrl(url) {
   if (!url) return false;
+  if (typeof GovConnectConfig !== "undefined" && typeof GovConnectConfig.isDashboardUrl === "function") {
+    return GovConnectConfig.isDashboardUrl(url);
+  }
   try {
-    return GOVCONNECT_WEB_ORIGINS.includes(new URL(url).origin);
+    return new URL(url).origin === "https://govconnect-nu.vercel.app";
   } catch {
     return false;
   }
@@ -343,7 +344,7 @@ function clearUserEmail() {
 
 async function tryAutoSyncFromOpenTabs() {
   try {
-    // 1. Coba sinkronisasi langsung dari Cookie HttpOnly backend (mendukung localhost:5173, 127.0.0.1:8000, dsb.)
+    // 1. Coba sinkronisasi langsung dari Cookie HttpOnly backend (https://govconnect-nu.vercel.app)
     let cookieToken = null;
     if (typeof GovConnectConfig !== "undefined" && typeof GovConnectConfig.findAuthCookie === "function") {
       cookieToken = await GovConnectConfig.findAuthCookie();
@@ -361,18 +362,7 @@ async function tryAutoSyncFromOpenTabs() {
     // 2. Fallback: ambil dari tab dashboard yang sedang terbuka
     let email = "";
     const tabs = await chrome.tabs.query({});
-    const dashboardTab = tabs.find(t => {
-      if (!t.url) return false;
-      if (typeof GovConnectConfig !== "undefined") {
-        return GovConnectConfig.isDashboardUrl(t.url);
-      }
-      try {
-        const origin = new URL(t.url).origin;
-        return origin === "http://localhost:5173" || origin === "http://127.0.0.1:5173";
-      } catch {
-        return false;
-      }
-    });
+    const dashboardTab = tabs.find(t => isGovConnectDashboardUrl(t.url));
 
     if (dashboardTab?.id) {
       try {
@@ -399,8 +389,8 @@ async function tryAutoSyncFromOpenTabs() {
       });
       return cookieToken;
     }
-  } catch (err) {
-    console.log("Auto-sync from open tabs in popup:", err);
+  } catch (_) {
+    console.warn("GovConnect: Auto-sync tab di popup tidak tersedia.");
   }
   return null;
 }
