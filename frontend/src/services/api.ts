@@ -8,11 +8,12 @@ let rawBase = import.meta.env.VITE_API_BASE || '/api/v1';
 if (typeof window !== 'undefined') {
   try {
     const currentHost = window.location.hostname;
-    const apiUrl = new URL(rawBase);
-    if ((currentHost === 'localhost' || currentHost === '127.0.0.1') &&
-        (apiUrl.hostname === 'localhost' || apiUrl.hostname === '127.0.0.1')) {
-      apiUrl.hostname = currentHost;
-      rawBase = apiUrl.toString().replace(/\/+$/, '');
+    if (currentHost === 'localhost' || currentHost === '127.0.0.1') {
+      const apiUrl = new URL(rawBase);
+      if (apiUrl.hostname === 'localhost' || apiUrl.hostname === '127.0.0.1') {
+        apiUrl.hostname = currentHost;
+        rawBase = apiUrl.toString().replace(/\/+$/, '');
+      }
     }
   } catch {}
 }
@@ -379,12 +380,14 @@ export const mappingApi = {
     govconnect_field: string;
     selector_query: string;
   }) => api.post<Mapping>('/mappings', data),
-  bulkCreate: (mappings: Array<{
+  bulkCreate: (data: {
     website_domain: string;
-    website_field: string;
-    govconnect_field: string;
-    selector_query: string;
-  }>) => api.post<Mapping[]>('/mappings/bulk', { mappings }),
+    mappings: Array<{
+      website_field: string;
+      govconnect_field: string;
+      selector_query: string;
+    }>;
+  }) => api.post<Mapping[]>('/mappings/bulk', data),
   delete: (id: number) => api.delete<void>(`/mappings/${id}`),
 };
 

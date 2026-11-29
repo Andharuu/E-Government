@@ -43,13 +43,16 @@ async def lifespan(app: FastAPI):
             "Untuk multi-worker cluster, pertimbangkan Redis sebagai storage rate limiting."
         )
         
-    # Memulai background worker untuk periodic flush log aktivitas
-    flush_task = asyncio.create_task(flush_activity_logs())
-    
+    # Memulai background worker untuk periodic flush log aktivitas (non-serverless saja)
+    flush_task = None
+    if not settings.IS_SERVERLESS:
+        flush_task = asyncio.create_task(flush_activity_logs())
+
     yield
-    
+
     # Clean up saat shutdown
-    flush_task.cancel()
+    if flush_task is not None:
+        flush_task.cancel()
     logger.info(f"Menghentikan {settings.APP_NAME}")
 
 

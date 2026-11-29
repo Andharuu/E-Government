@@ -211,10 +211,10 @@ export function Dashboard() {
     return [
       {
         id: 'storage',
-        title: 'Penyimpanan Data Lokal Klien',
-        desc: 'Tersimpan aman di brankas peramban Anda, tanpa transit ke server pihak ketiga.',
+        title: 'Enkripsi Server-Side & Cache RAM',
+        desc: 'Data profil dienkripsi di tingkat field menggunakan Fernet (PBKDF2-SHA256); ekstensi hanya memakai cache sementara di RAM.',
         icon: ShieldCheck,
-        badge: 'Aman',
+        badge: 'Fernet',
       },
       {
         id: 'connection',
@@ -663,7 +663,7 @@ export function Dashboard() {
           </div>
 
           <div className="pt-3 border-t border-line flex items-center justify-between text-xs text-ink-3">
-            <span>Enkripsi Klien AES-256 Aktif</span>
+            <span>Enkripsi Fernet (PBKDF2-SHA256) • Sesi HttpOnly Aktif</span>
             <Link to="/activity" className="text-blue-400 font-semibold hover:underline inline-flex items-center gap-1">
               <span>Buka Seluruh Riwayat</span>
               <ChevronRight className="w-3.5 h-3.5" />

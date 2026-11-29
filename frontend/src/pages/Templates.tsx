@@ -320,6 +320,58 @@ export function TemplatesPage() {
     });
   }, [allTemplates, activeCategoryFilter, searchQuery]);
 
+  // Parse profile.custom_fields JSON string safely
+  const customFieldsMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (!profile?.custom_fields) return map;
+    try {
+      const parsed = typeof profile.custom_fields === 'string'
+        ? JSON.parse(profile.custom_fields)
+        : profile.custom_fields;
+
+      const list = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { fields?: unknown[] }).fields)
+          ? (parsed as { fields: unknown[] }).fields
+          : null;
+
+      if (list) {
+        for (const item of list) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as { key?: unknown; value?: unknown; photoData?: unknown };
+          const key = typeof rec.key === 'string' ? rec.key.trim() : '';
+          if (!key) continue;
+          const val = rec.value !== null && rec.value !== undefined && String(rec.value).trim() !== ''
+            ? String(rec.value).trim()
+            : rec.photoData
+              ? 'Terlampir'
+              : '';
+          if (val) {
+            map[key] = val;
+            map[key.toLowerCase()] = val;
+          }
+        }
+      } else if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (v && typeof v === 'object' && 'value' in (v as Record<string, unknown>)) {
+            const val = String((v as Record<string, unknown>).value || '').trim();
+            if (val) {
+              map[k] = val;
+              map[k.toLowerCase()] = val;
+            }
+          } else if (v !== null && v !== undefined && String(v).trim() !== '') {
+            const val = String(v).trim();
+            map[k] = val;
+            map[k.toLowerCase()] = val;
+          }
+        }
+      }
+    } catch (e) {
+      console.error('Gagal mem-parsing custom_fields profil:', e);
+    }
+    return map;
+  }, [profile]);
+
   // Helper to check value from profile
   const getProfileValue = useCallback((key: string): string => {
     if (!profile) return '';
@@ -327,14 +379,8 @@ export function TemplatesPage() {
     if (val !== null && val !== undefined && String(val).trim() !== '') {
       return String(val);
     }
-    if (profile.extended_fields && typeof profile.extended_fields === 'object') {
-      const ext = profile.extended_fields as Record<string, unknown>;
-      if (ext[key] && typeof ext[key] === 'object' && 'value' in (ext[key] as Record<string, unknown>)) {
-        return String((ext[key] as Record<string, unknown>).value || '');
-      }
-    }
-    return '';
-  }, [profile]);
+    return customFieldsMap[key] || customFieldsMap[key.toLowerCase()] || '';
+  }, [profile, customFieldsMap]);
 
   // Calculate readiness % for a template
   const getReadiness = useCallback((template: ServiceTemplate) => {

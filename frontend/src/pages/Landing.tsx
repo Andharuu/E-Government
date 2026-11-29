@@ -2699,9 +2699,9 @@ export function Landing() {
                   </a>
                 </li>
                 <li>
-                  <a href="#keamanan" className="hover:text-ink transition-colors">
+                  <Link to="/privacy" className="hover:text-ink transition-colors">
                     Kebijakan Privasi
-                  </a>
+                  </Link>
                 </li>
                 <li>
                   <a href="#keamanan" className="hover:text-ink transition-colors">

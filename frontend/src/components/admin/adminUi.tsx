@@ -252,16 +252,16 @@ export function LiveSyncBar({ lastUpdated, onRefresh, refreshing }: {
  * sejak data terakhir diambil, bukan hanya jam statis.
  */
 export function LiveStamp({ at }: { at: Date | null }) {
-  const [, setTick] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 1000);
+    const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
 
   if (!at) return <span>Menghubungkan…</span>;
 
-  const seconds = Math.max(0, Math.round((Date.now() - at.getTime()) / 1000));
+  const seconds = Math.max(0, Math.round((now - at.getTime()) / 1000));
   const label = seconds < 5 ? 'baru saja' : seconds < 60 ? `${seconds} detik lalu` : `${Math.round(seconds / 60)} menit lalu`;
 
   return (

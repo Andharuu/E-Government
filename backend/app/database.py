@@ -1,6 +1,7 @@
 import logging
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 
@@ -21,6 +22,11 @@ engine_kwargs = {
 if database_url.startswith("sqlite"):
     connect_args["check_same_thread"] = False
     engine_kwargs.pop("pool_pre_ping", None)
+elif settings.IS_SERVERLESS:
+    # Mode serverless (Vercel): lepas koneksi langsung tiap eksekusi agar tidak
+    # menghabiskan slot koneksi di Neon PostgreSQL.
+    engine_kwargs["poolclass"] = NullPool
+    engine_kwargs["pool_pre_ping"] = True
 else:
     # Optimasi pool koneksi PostgreSQL / MySQL (termasuk serverless DB seperti Neon)
     engine_kwargs["pool_recycle"] = 300

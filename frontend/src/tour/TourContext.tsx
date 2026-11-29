@@ -2,15 +2,12 @@ import {
   createContext,
   useContext,
   useState,
-  useEffect,
   useCallback,
-  useRef,
   type ReactNode,
 } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   type TourSectionId,
-  loadTourState,
   markSectionCompleted,
   markSectionDismissed,
   resetAllTourProgress,
@@ -48,8 +45,6 @@ export function TourProvider({ children }: { children: ReactNode }) {
   const [activeSection, setActiveSection] = useState<TourSectionId | null>(null);
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
 
-  const autoTriggerTimerRef = useRef<number | null>(null);
-
   // Helper untuk mendapatkan section berdasarkan pathname
   const getCurrentRouteSection = useCallback((): TourSectionId | null => {
     const path = location.pathname;
@@ -70,11 +65,6 @@ export function TourProvider({ children }: { children: ReactNode }) {
   // Start tour manually or programmatically
   const startTour = useCallback(
     (targetSection?: TourSectionId) => {
-      if (autoTriggerTimerRef.current) {
-        window.clearTimeout(autoTriggerTimerRef.current);
-        autoTriggerTimerRef.current = null;
-      }
-
       const sec = targetSection || getCurrentRouteSection() || 'dashboard';
       const steps = TOUR_STEPS_BY_SECTION[sec] || [];
       if (steps.length === 0) return;
@@ -132,42 +122,8 @@ export function TourProvider({ children }: { children: ReactNode }) {
     setCurrentStepIndex(0);
   }, []);
 
-  // KONTEKSTUAL AUTO-TRIGGER DENGAN DELAY (User Request #5):
-  // - 10 Detik untuk pengguna baru di Dasbor (/dashboard)
-  // - 2.5 Detik untuk pengguna yang pertama kali tiba di sub-halaman lain (/profile, /templates, dll.)
-  useEffect(() => {
-    if (autoTriggerTimerRef.current) {
-      window.clearTimeout(autoTriggerTimerRef.current);
-      autoTriggerTimerRef.current = null;
-    }
-
-    // Jika tour sedang aktif, jangan ganggu
-    if (isActive) return;
-
-    const sec = getCurrentRouteSection();
-    if (!sec) return;
-
-    const state = loadTourState();
-    const hasCompleted = state.completedSections.includes(sec);
-    const hasDismissed = state.dismissedSections.includes(sec);
-
-    // Jika sudah selesai atau pernah di-skip di bagian ini, abaikan
-    if (hasCompleted || hasDismissed) return;
-
-    // Tentukan delay: 10 detik untuk Dasbor (pengguna baru adaptasi), 2.5s untuk sub-halaman
-    const delayMs = sec === 'dashboard' ? 10000 : 2500;
-
-    autoTriggerTimerRef.current = window.setTimeout(() => {
-      startTour(sec);
-    }, delayMs);
-
-    return () => {
-      if (autoTriggerTimerRef.current) {
-        window.clearTimeout(autoTriggerTimerRef.current);
-        autoTriggerTimerRef.current = null;
-      }
-    };
-  }, [location.pathname, isActive, getCurrentRouteSection, startTour]);
+  // Auto-trigger tur dinonaktifkan karena elemen target [data-tour="..."]
+  // belum dipetakan ulang pada tata letak saat ini.
 
   return (
     <TourContext.Provider

@@ -6,6 +6,7 @@ from app.core import config as config_module
 from app.core import encryption as encryption_module
 from app.core.config import Settings, _normalize_database_url
 from app.core.encryption import CIPHER_PREFIX, FieldEncryption
+from app.services import activity_service
 
 
 def _set_valid_production_env(monkeypatch, *, salt: str | None = None) -> None:
@@ -114,3 +115,57 @@ def test_normalize_database_url():
         == "postgresql://user:pass@host:5432/db"
     )
     assert _normalize_database_url("sqlite:///./govconnect.db") == "sqlite:///./govconnect.db"
+
+
+def test_vercel_api_index_exports_app():
+    """api.index.app must be importable cleanly for Vercel Python Serverless."""
+    from fastapi import FastAPI
+    from api.index import app as vercel_app
+    from app.main import app as main_app
+
+    assert isinstance(vercel_app, FastAPI)
+    assert vercel_app is main_app
+
+
+def test_settings_is_serverless_detection(monkeypatch):
+    """IS_SERVERLESS reflects VERCEL and SERVERLESS_MODE environment variables."""
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("SERVERLESS_MODE", raising=False)
+    assert Settings().IS_SERVERLESS is False
+
+    monkeypatch.setenv("VERCEL", "1")
+    assert Settings().IS_SERVERLESS is True
+
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("SERVERLESS_MODE", "true")
+    assert Settings().IS_SERVERLESS is True
+
+
+def test_serverless_activity_direct_db_write(client, auth_headers, monkeypatch):
+    """When IS_SERVERLESS=True, POST /activities persists immediately without background flush."""
+    activity_service.activity_queue.clear()
+    monkeypatch.setattr(activity_service.settings, "IS_SERVERLESS", True)
+
+    payload = {
+        "target_url": "https://layanan.kominfo.go.id/formulir?token=secret",
+        "action": "autofill",
+        "fields_detected": 6,
+        "fields_filled": 5,
+        "status": "success",
+        "filled_fields_summary": "nik, full_name, email",
+    }
+    post_res = client.post("/api/v1/activities", json=payload, headers=auth_headers)
+    assert post_res.status_code == 202
+    assert len(activity_service.activity_queue) == 0
+
+    list_res = client.get("/api/v1/activities", headers=auth_headers)
+    assert list_res.status_code == 200
+    items = list_res.json()
+    assert len(items) == 1
+    assert items[0]["website_domain"] == "layanan.kominfo.go.id"
+    assert items[0]["fields_filled"] == 5
+
+    stats_res = client.get("/api/v1/activities/stats", headers=auth_headers)
+    assert stats_res.status_code == 200
+    assert stats_res.json()["total_autofill"] == 1
+    assert stats_res.json()["estimated_time_saved_seconds"] == 5 * 30

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from datetime import datetime, timedelta
 from typing import List, Optional
 
@@ -246,8 +247,11 @@ def stream_notifications(
     finally:
         check_db.close()
 
+    is_serverless = settings.IS_SERVERLESS
+
     async def event_generator():
         last_id = 0
+        latest_serialized = None
         with SessionLocal() as db:
             latest = (
                 db.query(Notification)
@@ -256,9 +260,18 @@ def stream_notifications(
                 .first()
             )
             last_id = latest.id if latest else 0
+            if is_serverless and latest is not None:
+                latest_serialized = NotificationResponse.model_validate(latest).model_dump(mode="json")
+
+        if is_serverless:
+            yield "retry: 10000\n\n"
         yield f"event: ready\ndata: {json.dumps({'last_id': last_id})}\n\n"
+        if is_serverless and latest_serialized is not None:
+            yield f"event: notification\ndata: {json.dumps(latest_serialized)}\n\n"
 
         idle = 0
+        started_at = time.monotonic()
+        max_serverless_duration = 7.0  # Batasi ~6-8 detik agar tidak terkena hard timeout 504 Vercel
         while True:
             if await request.is_disconnected():
                 break
@@ -286,7 +299,15 @@ def stream_notifications(
                 if idle % 15 == 0:
                     yield ": ping\n\n"
 
-            await asyncio.sleep(2)
+            if is_serverless:
+                elapsed = time.monotonic() - started_at
+                if elapsed >= max_serverless_duration:
+                    break
+                await asyncio.sleep(min(2.0, max_serverless_duration - elapsed))
+                if (time.monotonic() - started_at) >= max_serverless_duration:
+                    break
+            else:
+                await asyncio.sleep(2)
 
     return StreamingResponse(
         event_generator(),

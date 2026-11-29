@@ -6,6 +6,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
 import { Landing } from './pages/Landing';
 import { Demo } from './pages/Demo';
+import { PrivacyPolicy } from './pages/PrivacyPolicy';
 import { AuthPage } from './pages/AuthPage';
 import { Dashboard } from './pages/Dashboard';
 import { ProfilePage } from './pages/Profile';
@@ -89,6 +90,7 @@ function AppRoutes() {
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/demo" element={<Demo />} />
+      <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route path="/welcome" element={<AuthOnly><Onboarding /></AuthOnly>} />
       <Route element={<PublicRoute><AuthPage /></PublicRoute>}>
         <Route path="/login" element={null} />

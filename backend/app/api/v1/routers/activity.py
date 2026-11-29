@@ -29,11 +29,12 @@ router = APIRouter(prefix="/activities", tags=["Aktivitas & Analitik"])
 async def log_activity(
     request: Request,
     payload: ActivityCreate,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    Mencatat log riwayat pengisian formulir secara asinkron.
-    Menggunakan buffer in-memory untuk bulk insert ke database (Non-blocking I/O).
+    Mencatat log riwayat pengisian formulir.
+    Mode non-serverless memakai buffer in-memory; mode serverless menulis langsung ke DB.
     """
     domain = extract_domain(payload.target_url, payload.website_domain)
 
@@ -56,7 +57,7 @@ async def log_activity(
         "filled_fields_summary": payload.filled_fields_summary
     }
     
-    await push_activity_to_queue(activity_data)
+    await push_activity_to_queue(activity_data, db=db)
     
     return {"detail": "Log aktivitas diterima untuk diproses"}
 

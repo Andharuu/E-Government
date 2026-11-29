@@ -71,6 +71,13 @@ def _normalize_database_url(url: str) -> str:
     return cleaned
 
 
+def _detect_serverless_env() -> bool:
+    """Deteksi runtime serverless (Vercel / SERVERLESS_MODE)."""
+    vercel_val = os.getenv("VERCEL", "").strip().lower()
+    serverless_val = os.getenv("SERVERLESS_MODE", "").strip().lower()
+    return vercel_val in ("1", "true", "yes") or serverless_val in ("1", "true", "yes")
+
+
 class Settings:
     """Konfigurasi terpusat aplikasi backend GovConnect."""
 
@@ -79,6 +86,7 @@ class Settings:
         self.APP_VERSION: str = os.getenv("APP_VERSION", "2.0.0")
         self.API_V1_PREFIX: str = os.getenv("API_V1_PREFIX", "/api/v1")
         self.ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
+        self._is_serverless_override: Optional[bool] = None
         # B-H2: Auto-migration switch (default true for dev/test, can be disabled in prod)
         self.AUTO_MIGRATE: bool = os.getenv("AUTO_MIGRATE", "true").lower() in ("true", "1", "yes")
 
@@ -144,6 +152,16 @@ class Settings:
                 if o and o not in origins:
                     origins.append(o)
         return origins
+
+    @property
+    def IS_SERVERLESS(self) -> bool:
+        if self._is_serverless_override is not None:
+            return self._is_serverless_override
+        return _detect_serverless_env()
+
+    @IS_SERVERLESS.setter
+    def IS_SERVERLESS(self, value: bool) -> None:
+        self._is_serverless_override = bool(value)
 
     @property
     def is_sqlite(self) -> bool:

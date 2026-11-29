@@ -124,7 +124,7 @@ export function SettingsPage() {
 
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 text-emerald-400 text-xs font-semibold self-start lg:self-auto">
           <ShieldCheck className="w-4 h-4" />
-          <span>Enkripsi Klien AES-256 Aktif</span>
+          <span>Enkripsi Fernet (PBKDF2-SHA256) Aktif</span>
         </div>
       </div>
 
@@ -149,9 +149,9 @@ export function SettingsPage() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-ink">Standar Keamanan Sesi</label>
+            <label className="block text-xs font-semibold text-ink">Standar Keamanan Data &amp; Sesi</label>
             <div className="h-12 px-4 rounded-xl border border-line bg-surface-2 flex items-center justify-between text-xs text-ink">
-              <span className="font-semibold text-ink">AES-GCM 256-bit Lokal</span>
+              <span className="font-semibold text-ink">Cookie HttpOnly • Fernet (PBKDF2-SHA256)</span>
               <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
             </div>
           </div>
@@ -353,7 +353,7 @@ export function SettingsPage() {
             Kendali Privasi &amp; Riwayat Formulir
           </h2>
           <p className="text-xs text-ink-3 mt-1">
-            Kendali pembersihan jejak log pengisian formulir lokal dan sesi login akun pada peramban ini.
+            Kendali pembersihan riwayat pengisian formulir di akun Anda, cache RAM ekstensi, dan sesi login pada peramban ini.
           </p>
         </div>
 

@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 
 import asyncio
 import logging
+from app.core.config import settings
 from app.models.entities import Activity, Notification, User
 from app.database import SessionLocal
 from sqlalchemy import insert
@@ -177,14 +178,43 @@ def compute_activity_analytics(
     }
 
 
-async def push_activity_to_queue(activity_data: Dict[str, Any]):
-    """Menambahkan data log aktivitas ke in-memory queue buffer dan generate notifikasi."""
+async def push_activity_to_queue(activity_data: Dict[str, Any], db: Optional[Session] = None):
+    """Menambahkan log aktivitas ke antrean (lokal/Docker) atau menulis langsung ke DB (serverless)."""
+    if settings.IS_SERVERLESS:
+        # Mode serverless: simpan Activity + lifetime counters secara sinkron agar
+        # tidak hilang ketika fungsi dibekukan setelah response dikembalikan.
+        _bulk_insert_activities([activity_data], db=db)
+
+        try:
+            if db is not None:
+                _generate_activity_notification(
+                    user_id=activity_data["user_id"],
+                    status=activity_data.get("status", "success"),
+                    domain=activity_data.get("website_domain", ""),
+                    fields_filled=activity_data.get("fields_filled", 0),
+                    db=db,
+                )
+                db.commit()
+            else:
+                with SessionLocal() as session:
+                    _generate_activity_notification(
+                        user_id=activity_data["user_id"],
+                        status=activity_data.get("status", "success"),
+                        domain=activity_data.get("website_domain", ""),
+                        fields_filled=activity_data.get("fields_filled", 0),
+                        db=session,
+                    )
+                    session.commit()
+        except Exception as e:
+            logger.error(f"Gagal membuat notifikasi otomatis: {e}")
+        return
+
     async with queue_lock:
         activity_queue.append(activity_data)
 
     # Buat notifikasi otomatis dari event aktivitas autofill
     try:
-        with SessionLocal() as db:
+        if db is not None:
             _generate_activity_notification(
                 user_id=activity_data["user_id"],
                 status=activity_data.get("status", "success"),
@@ -193,6 +223,16 @@ async def push_activity_to_queue(activity_data: Dict[str, Any]):
                 db=db,
             )
             db.commit()
+        else:
+            with SessionLocal() as session:
+                _generate_activity_notification(
+                    user_id=activity_data["user_id"],
+                    status=activity_data.get("status", "success"),
+                    domain=activity_data.get("website_domain", ""),
+                    fields_filled=activity_data.get("fields_filled", 0),
+                    db=session,
+                )
+                session.commit()
     except Exception as e:
         logger.error(f"Gagal membuat notifikasi otomatis: {e}")
 

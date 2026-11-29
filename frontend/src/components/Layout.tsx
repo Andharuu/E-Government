@@ -169,7 +169,10 @@ export function Layout() {
 
   // Jaring pengaman: payload notifikasi yang tidak berbentuk array tidak boleh
   // menjatuhkan seluruh Layout (pernah memicu layar "Terjadi kesalahan aplikasi").
-  const notifList = Array.isArray(notifications) ? notifications : [];
+  const notifList = useMemo(
+    () => (Array.isArray(notifications) ? notifications : []),
+    [notifications]
+  );
 
   useEffect(() => {
     profileApi
@@ -329,7 +332,7 @@ export function Layout() {
     });
 
     return items;
-  }, [userProfile, recentActivities, notifications]);
+  }, [userProfile, recentActivities, notifList]);
 
   const filteredSearchResults = useMemo(() => {
     if (debouncedSearchQuery.trim() === '') return dynamicSearchItems.slice(0, 6);
